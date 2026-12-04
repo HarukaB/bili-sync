@@ -113,23 +113,64 @@ impl Downloader {
             bail!("no urls provided");
         }
         let mut temp_file = TempFile::new().await?;
-        for (idx, url) in urls.iter().enumerate() {
+        // 候选地址：原始地址 -> 等待后重试原始地址 -> 替换为备用 upos 节点的地址
+        let mut candidates: Vec<(String, bool)> = urls.iter().map(|u| (u.to_string(), false)).collect();
+        candidates.extend(urls.iter().enumerate().map(|(i, u)| (u.to_string(), i == 0)));
+        if is_stream {
+            let hosts = std::env::var("BILI_SYNC_UPOS_HOSTS")
+                .unwrap_or_else(|_| "upos-sz-mirrorcos.bilivideo.com,upos-sz-mirrorali.bilivideo.com".to_owned());
+            if let Some(mut parsed) = urls
+                .iter()
+                .filter_map(|u| reqwest::Url::parse(u).ok())
+                .find(|u| u.host_str().is_some_and(|h| h.starts_with("upos-")))
+            {
+                // akamai 节点的地址带有专属 token，换节点时优先选用非 akamai 的地址
+                if let Some(better) = urls.iter().filter_map(|u| reqwest::Url::parse(u).ok()).find(|u| {
+                    u.host_str()
+                        .is_some_and(|h| h.starts_with("upos-") && h.ends_with("bilivideo.com"))
+                }) {
+                    parsed = better;
+                }
+                for host in hosts.split(',').map(str::trim).filter(|h| !h.is_empty()) {
+                    if parsed.host_str() == Some(host) {
+                        continue;
+                    }
+                    let mut replaced = parsed.clone();
+                    if replaced.set_host(Some(host)).is_ok() {
+                        candidates.push((replaced.to_string(), false));
+                    }
+                }
+            }
+        }
+        let mut errors = Vec::new();
+        for (url, wait) in &candidates {
+            if *wait {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
             match self
                 .fetch_internal(url, &mut temp_file, is_stream, concurrent_download)
                 .await
             {
                 Ok(_) => return Ok(temp_file),
                 Err(e) => {
-                    if idx == urls.len() - 1 {
-                        temp_file.drop_async().await;
-                        return Err(e).with_context(|| format!("failed to download file from all {} urls", urls.len()));
-                    }
+                    let host = reqwest::Url::parse(url)
+                        .ok()
+                        .and_then(|u| u.host_str().map(ToOwned::to_owned))
+                        .unwrap_or_default();
+                    warn!("从 {} 下载失败，尝试下一个地址：{:#}", host, e);
+                    errors.push(format!("[{}] {:#}", host, e));
                     temp_file.set_len(0).await?;
                     temp_file.rewind().await?;
                 }
             }
         }
-        unreachable!()
+        temp_file.drop_async().await;
+        // 此处故意返回普通错误：CDN 节点的 403 多为节点自身问题，不应视作风控而终止整轮任务
+        bail!(
+            "failed to download file from all {} candidates: {}",
+            candidates.len(),
+            errors.join(" | ")
+        );
     }
 
     async fn fetch_internal(
@@ -141,9 +182,53 @@ impl Downloader {
     ) -> Result<()> {
         if concurrent_download.enable {
             self.fetch_parallel(url, file, is_stream, concurrent_download).await
+        } else if is_stream {
+            self.fetch_stream_serial(url, file).await
         } else {
             self.fetch_serial(url, file).await
         }
+    }
+
+    /// 海外 CDN 节点（akamai、cosov）会拒绝不带 Range 或 Range 不闭合的音视频流请求（403 / 567），
+    /// 因此流的单线程下载也需要先探测文件大小，再使用闭合的 Range 请求完整内容
+    async fn fetch_stream_serial(&self, url: &str, file: &mut TempFile) -> Result<()> {
+        let resp = self
+            .client
+            .request(Method::GET, url, None)
+            .header(header::RANGE, "bytes=0-0")
+            .send()
+            .await?
+            .error_for_status_ext()
+            .await?;
+        if resp.status() != StatusCode::PARTIAL_CONTENT {
+            return self.fetch_serial(url, file).await;
+        }
+        match resp.header_file_size() {
+            Some(file_size) if file_size > 0 => self.fetch_ranged(url, file, file_size).await,
+            _ => self.fetch_serial(url, file).await,
+        }
+    }
+
+    async fn fetch_ranged(&self, url: &str, file: &mut TempFile, file_size: u64) -> Result<()> {
+        let resp = self
+            .client
+            .request(Method::GET, url, None)
+            .header(header::RANGE, format!("bytes=0-{}", file_size - 1))
+            .send()
+            .await?
+            .error_for_status_ext()
+            .await?;
+        let mut stream_reader = StreamReader::new(resp.bytes_stream().map_err(std::io::Error::other));
+        let mut file_writer = BufWriter::with_capacity(2 * 1024 * 1024, file);
+        let received = tokio::io::copy(&mut stream_reader, &mut file_writer).await?;
+        file_writer.flush().await?;
+        ensure!(
+            received == file_size,
+            "downloaded bytes mismatch: expected {}, got {}",
+            file_size,
+            received
+        );
+        Ok(())
     }
 
     async fn fetch_serial(&self, url: &str, file: &mut TempFile) -> Result<()> {
@@ -152,7 +237,8 @@ impl Downloader {
             .request(Method::GET, url, None)
             .send()
             .await?
-            .error_for_status_ext()?;
+            .error_for_status_ext()
+            .await?;
         let expected = resp.header_content_length();
         let mut stream_reader = StreamReader::new(resp.bytes_stream().map_err(std::io::Error::other));
         let mut file_writer = BufWriter::with_capacity(2 * 1024 * 1024, file);
@@ -185,7 +271,8 @@ impl Downloader {
                 .header(header::RANGE, "bytes=0-0")
                 .send()
                 .await?
-                .error_for_status_ext()?;
+                .error_for_status_ext()
+                .await?;
             if resp.status() != StatusCode::PARTIAL_CONTENT {
                 return self.fetch_serial(url, file).await;
             }
@@ -197,7 +284,8 @@ impl Downloader {
                 .request(Method::HEAD, url, None)
                 .send()
                 .await?
-                .error_for_status_ext()?;
+                .error_for_status_ext()
+                .await?;
             if resp
                 .headers()
                 .get(header::ACCEPT_RANGES)
@@ -213,6 +301,9 @@ impl Downloader {
         };
         let chunk_size = file_size / concurrency as u64;
         if chunk_size < threshold {
+            if is_stream && file_size > 0 {
+                return self.fetch_ranged(url, file, file_size).await;
+            }
             return self.fetch_serial(url, file).await;
         }
         file.set_len(file_size).await?;
@@ -235,7 +326,8 @@ impl Downloader {
                     .header(header::RANGE, &range_header)
                     .send()
                     .await?
-                    .error_for_status_ext()?;
+                    .error_for_status_ext()
+                    .await?;
                 if let Some(content_length) = resp.header_content_length() {
                     ensure!(
                         content_length == end - start + 1,

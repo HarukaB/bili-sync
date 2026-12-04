@@ -12,8 +12,8 @@ pub enum BiliError {
     },
     #[error("risk control triggered by server, full response: {0}")]
     RiskControlOccurred(String),
-    #[error("invalid HTTP response code {0}, reason: {1}")]
-    InvalidStatusCode(u16, &'static str),
+    #[error("invalid HTTP response code {0}, reason: {1}, url: {2}, response headers: {3}")]
+    InvalidStatusCode(u16, &'static str, String, String),
     #[error("no video streams available (may indicate risk control)")]
     VideoStreamsEmpty,
 }
@@ -22,7 +22,7 @@ impl BiliError {
     pub fn is_risk_control_related(&self) -> bool {
         matches!(
             self,
-            BiliError::RiskControlOccurred(_) | BiliError::VideoStreamsEmpty | BiliError::InvalidStatusCode(_, _)
+            BiliError::RiskControlOccurred(_) | BiliError::VideoStreamsEmpty | BiliError::InvalidStatusCode(..)
         )
     }
 

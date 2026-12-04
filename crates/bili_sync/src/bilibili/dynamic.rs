@@ -38,7 +38,8 @@ impl<'a> Dynamic<'a> {
             .wbi_sign(MIXIN_KEY.load().as_deref())?
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()

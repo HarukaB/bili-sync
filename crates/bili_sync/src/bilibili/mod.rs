@@ -50,7 +50,7 @@ pub(crate) trait Validate {
 pub(crate) trait ErrorForStatusExt {
     type Output;
 
-    fn error_for_status_ext(self) -> Result<Self::Output>;
+    async fn error_for_status_ext(self) -> Result<Self::Output>;
 }
 
 impl Validate for serde_json::Value {
@@ -79,17 +79,56 @@ impl Validate for serde_json::Value {
 impl ErrorForStatusExt for reqwest::Response {
     type Output = reqwest::Response;
 
-    fn error_for_status_ext(self) -> Result<Self::Output> {
+    async fn error_for_status_ext(self) -> Result<Self::Output> {
         let status = self.status();
+        if !status.is_client_error() && !status.is_server_error() {
+            return Ok(self);
+        }
+        // 记录不含 query 的 url、响应头与响应体，便于定位是哪个接口 / CDN 节点拒绝了请求
+        let url = format!("{}{}", self.url().host_str().unwrap_or_default(), self.url().path());
+        let headers = self
+            .headers()
+            .iter()
+            .filter(|(k, _)| k.as_str() != "set-cookie")
+            .map(|(k, v)| format!("{}={}", k, v.to_str().unwrap_or("?")))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let status_err = self.error_for_status_ref().err();
+        let body = match self.bytes().await {
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(&bytes);
+                // 去掉样式表、脚本、注释与 html 标签，只保留有信息量的文本，不做截断（仅设一个很大的安全上限）
+                let text = regex::Regex::new(r"(?is)<style\b.*?</style>|<script\b.*?</script>|<!--.*?-->")
+                    .expect("invalid regex")
+                    .replace_all(&text, " ");
+                let text = regex::Regex::new(r"(?s)<[^>]*>")
+                    .expect("invalid regex")
+                    .replace_all(&text, " ");
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                text.chars().take(20000).collect::<String>()
+            }
+            Err(e) => format!("<failed to read body: {}>", e),
+        };
+        let detail = format!("{}, response body: {}", headers, body);
         // 412 是由于请求频率过高导致的，确定是风控问题
         // 403 目前偶尔出现在下载视频音频流时，由于是偶尔出现且过一段时间消失，暂时也当成风控问题处理
         if status == StatusCode::PRECONDITION_FAILED || status == StatusCode::FORBIDDEN {
             bail!(BiliError::InvalidStatusCode(
                 status.as_u16(),
-                status.canonical_reason().unwrap_or("Unknown")
+                status.canonical_reason().unwrap_or("Unknown"),
+                url,
+                detail
             ));
         }
-        Ok(self.error_for_status()?)
+        match status_err {
+            Some(e) => Err(anyhow::Error::from(e).context(format!("response headers: {}", detail))),
+            None => bail!(
+                "unexpected HTTP status {} for {}, response headers: {}",
+                status,
+                url,
+                detail
+            ),
+        }
     }
 }
 

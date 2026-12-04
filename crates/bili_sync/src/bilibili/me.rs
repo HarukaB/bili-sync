@@ -29,7 +29,8 @@ impl<'a> Me<'a> {
             .query(&[("up_mid", &self.mid())])
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -53,7 +54,8 @@ impl<'a> Me<'a> {
             .query(&[("pn", page_num), ("ps", page_size)])
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -87,7 +89,8 @@ impl<'a> Me<'a> {
         let mut resp = request
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;

@@ -58,7 +58,8 @@ impl<'a> Video<'a> {
             .wbi_sign(MIXIN_KEY.load().as_deref())?
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -78,7 +79,8 @@ impl<'a> Video<'a> {
             .query(&[("bvid", &self.bvid)])
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -97,7 +99,8 @@ impl<'a> Video<'a> {
             .query(&[("bvid", &self.bvid)])
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -141,7 +144,8 @@ impl<'a> Video<'a> {
             .wbi_sign(MIXIN_KEY.load().as_deref())?
             .send()
             .await?
-            .error_for_status_ext()?;
+            .error_for_status_ext()
+            .await?;
         let headers = std::mem::take(res.headers_mut());
         let content_type = headers.get("content-type");
         ensure!(
@@ -173,7 +177,8 @@ impl<'a> Video<'a> {
             .wbi_sign(MIXIN_KEY.load().as_deref())?
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -190,7 +195,8 @@ impl<'a> Video<'a> {
             .wbi_sign(MIXIN_KEY.load().as_deref())?
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -216,7 +222,8 @@ impl<'a> Video<'a> {
             .request(Method::GET, format!("https:{}", info.subtitle_url).as_str(), None)
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?;
         let body: SubTitleBody = serde_json::from_value(res["body"].take())?;

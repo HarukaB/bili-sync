@@ -39,7 +39,8 @@ impl<'a> Submission<'a> {
             .query(&[("mid", self.upper_id.as_str())])
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -66,7 +67,8 @@ impl<'a> Submission<'a> {
             .wbi_sign(MIXIN_KEY.load().as_deref())?
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()

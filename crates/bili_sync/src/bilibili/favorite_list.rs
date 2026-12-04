@@ -37,7 +37,8 @@ impl<'a> FavoriteList<'a> {
             .query(&[("media_id", &self.fid)])
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -62,7 +63,8 @@ impl<'a> FavoriteList<'a> {
             ])
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()

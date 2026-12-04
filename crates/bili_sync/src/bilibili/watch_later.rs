@@ -24,7 +24,8 @@ impl<'a> WatchLater<'a> {
             .await
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()

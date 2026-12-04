@@ -78,7 +78,8 @@ impl Credential {
             .request(Method::GET, "https://api.bilibili.com/x/web-interface/nav", Some(self))
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -94,7 +95,8 @@ impl Credential {
             )
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -111,7 +113,8 @@ impl Credential {
             .query(&[("qrcode_key", qrcode_key)])
             .send()
             .await?
-            .error_for_status_ext()?;
+            .error_for_status_ext()
+            .await?;
         let headers = std::mem::take(resp.headers_mut());
         let json = resp.json::<serde_json::Value>().await?.validate()?;
         let code = json["data"]["code"].as_i64().context("missing 'code' field in data")?;
@@ -147,7 +150,8 @@ impl Credential {
             .request(Method::GET, "https://api.bilibili.com/x/web-frontend/getbuvid", None)
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -167,7 +171,8 @@ impl Credential {
             )
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;
@@ -220,7 +225,8 @@ JNrRuoEUXpabUzGB8QIDAQAB
             .header(header::COOKIE, "Domain=.bilibili.com")
             .send()
             .await?
-            .error_for_status_ext()?;
+            .error_for_status_ext()
+            .await?;
         regex_find(r#"<div id="1-name">(.+?)</div>"#, res.text().await?.as_str())
     }
 
@@ -241,7 +247,8 @@ JNrRuoEUXpabUzGB8QIDAQAB
             ])
             .send()
             .await?
-            .error_for_status_ext()?;
+            .error_for_status_ext()
+            .await?;
         let headers = std::mem::take(resp.headers_mut());
         let json = resp.json::<serde_json::Value>().await?.validate()?;
         let mut credential = Self::extract(headers, json)?;
@@ -263,7 +270,8 @@ JNrRuoEUXpabUzGB8QIDAQAB
             ])
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<serde_json::Value>()
             .await?
             .validate()?;

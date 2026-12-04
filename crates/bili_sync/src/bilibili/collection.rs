@@ -136,7 +136,8 @@ impl<'a> Collection<'a> {
             .query(&[("series_id", self.collection.sid.as_str())])
             .send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<Value>()
             .await?
             .validate()
@@ -178,7 +179,8 @@ impl<'a> Collection<'a> {
         };
         req.send()
             .await?
-            .error_for_status_ext()?
+            .error_for_status_ext()
+            .await?
             .json::<Value>()
             .await?
             .validate()
